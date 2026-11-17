@@ -13,7 +13,7 @@ use Surface\NutsAndBolts\GradientSpread;
 use Surface\Contracts\Graphics\Effects\Glass;
 use Surface\Rendering\Painters\GlassGroups;
 use Surface\Rendering\Painters\Painter;
-use Surface\Rendering\Rasterization\Stroker;
+use Surface\Rendering\Stroker;
 use VkCommandBuffer;
 use VkDescriptorPool;
 use VkDescriptorSet;
@@ -283,7 +283,7 @@ class VulkanPainter extends Painter
                     break;
                 case 'image':
                     [, $source, $placement, $opacity, $filter, $style, $clip] = $command;
-                    if (! $source instanceof VulkanFramebuffer || $source->engine() !== $this->device) {
+                    if (! $source instanceof VulkanFramebuffer || $source->device() !== $this->device) {
                         throw new DrawingException('The vulkan painter draws an image from one of its own engine\'s framebuffers, got '.get_debug_type($source).'.');
                     }
                     if ($source === $this->target) {
@@ -454,7 +454,7 @@ class VulkanPainter extends Painter
         if (isset($this->ramps[$ramp])) {
             return $this->ramps[$ramp][4];
         }
-        [$image, $memory] = $this->device->image(VKLogicalDevice::COLOR, 256, 1, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+        [$image, $memory] = $this->device->image(VKLogicalDevice::COLOR, 256, 1, 1, VK_IMAGE_USAGE_SAMPLED_BIT | $this->device->hostUsage());
         $this->device->hostGeneral($image);
         $this->device->hostWrite($image, $ramp, new Region(0, 0, 256, 1));
         $view = $this->device->view($image, VKLogicalDevice::COLOR, VK_IMAGE_ASPECT_COLOR_BIT);

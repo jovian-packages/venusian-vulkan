@@ -6,17 +6,15 @@ use Closure;
 use Surface\Contracts\Graphics\ActorStage;
 use Surface\Contracts\Graphics\Backend;
 use Surface\Contracts\Graphics\GraphicsException;
-use Surface\Contracts\Graphics\Resource;
+use Surface\Contracts\Graphics\CastsRays;
+use Surface\Contracts\Graphics\Feature;
 use Surface\Contracts\Rendering\Framebuffers\FormatSpec;
 use Surface\Contracts\Rendering\Framebuffers\Region;
-use Surface\Contracts\Rendering\Rasterization\Edges;
-use Surface\Graphics\GEFramebuffer;
-use Surface\Graphics\GEPainter;
 use Surface\Contracts\Rendering\Raycasting\Grid;
-use Surface\Graphics\GERasterizer;
-use Surface\Graphics\GERaycaster;
-use Surface\Graphics\GraphicsEngine;
+use Surface\Graphics\GfxDevice;
+use GtkOverlay;
 use NSView;
+use QWidget;
 use Throwable;
 use VkApplicationInfo;
 use VkAttachmentDescription;
@@ -32,7 +30,6 @@ use VkCommandPool;
 use VkCommandPoolCreateInfo;
 use VkComputePipelineCreateInfo;
 use VkCopyImageToMemoryInfo;
-use VkCopyMemoryToImageInfo;
 use VkDescriptorBufferInfo;
 use VkDescriptorImageInfo;
 use VkDescriptorPool;
@@ -51,7 +48,6 @@ use VkExtensionProperties;
 use VkFence;
 use VkFenceCreateInfo;
 use VkGraphicsPipelineCreateInfo;
-use VkHostImageLayoutTransitionInfo;
 use VkImage;
 use VkImageCreateInfo;
 use VkImageMemoryBarrier;
@@ -62,7 +58,6 @@ use VkInstance;
 use VkInstanceCreateInfo;
 use VkMemoryAllocateInfo;
 use VkMemoryRequirements;
-use VkMemoryToImageCopy;
 use VkPhysicalDevice;
 use VkPhysicalDeviceFeatures;
 use VkPhysicalDeviceFeatures2;
@@ -106,9 +101,12 @@ use WeakMap;
  * flight; the CPU waits only where it reads an image's bytes or writes one a submission may
  * still use.
  *
- * It needs Vulkan 1.4 with host image copies: bytes go to and from images that way.
+ * It needs Vulkan 1.3. Bytes go into images by the command buffer (vkCmdUpdateBuffer into a buffer, then
+ * vkCmdCopyBufferToImage). They come back out of an image by host image copy, so reading pixels back (read(), a
+ * raycaster's hits) needs a GPU with the hostImageCopy feature; on one without, drawing and showing work and those
+ * reads are refused at the call.
  */
-class VKLogicalDevice extends GraphicsEngine
+class VKLogicalDevice extends GfxDevice implements CastsRays
 {
     /** The engine's SPIR-V, compiled from the GLSL beside it (glslangValidator -V -g). */
     protected const string SHADERS = __DIR__.'/../resources/shaders/engine';
@@ -144,11 +142,15 @@ class VKLogicalDevice extends GraphicsEngine
 
     protected VkCommandPool $pool;
 
-    /** Whether a frame can be shown through a swapchain over a CAMetalLayer: the instance and the GPU have the extensions. */
+    /** Whether a frame can be shown through a swapchain: the instance has a platform's surface extension and the GPU the swapchain's. */
     protected bool $presents = false;
 
-    /** @var WeakMap<object, VulkanSurface> what was added to each view a stage lent, by the view */
+    /** @var WeakMap<object, VulkanPresenter> what was added to each platform object a stage lent, by the object */
     protected WeakMap $surfaces;
+
+    /** @var list<string> the device extensions enabled */
+    protected array $extensions = [];
+
 
     /** @var list<\VkMemoryType> */
     protected array $memoryTypes;
@@ -199,6 +201,9 @@ class VKLogicalDevice extends GraphicsEngine
     /** The GPU's largest image side, and the most bytes a storage buffer binding may span. */
     protected int $maxSide = 0;
 
+    /** Whether the GPU copies image bytes to the host itself (Vulkan 1.4, hostImageCopy): what reading pixels back needs. */
+    protected bool $hostCopy = false;
+
     protected int $maxStorage = 0;
 
     /**
@@ -237,9 +242,10 @@ class VKLogicalDevice extends GraphicsEngine
         return ['gpu' => $this->gpu];
     }
 
-    public function supports(Resource $resource): bool
+    /** Gradients, the effects of layer() and glass(), scrolling, and a raycaster on the GPU: every Feature. */
+    public function has(Feature $feature): bool
     {
-        return in_array($resource, [Resource::FRAMEBUFFER, Resource::RASTERIZER, Resource::RAYCASTER, Resource::PAINTER], true);
+        return true;
     }
 
     /**
@@ -247,76 +253,80 @@ class VKLogicalDevice extends GraphicsEngine
      *
      * @throws VulkanException When the grid's cells are more than a storage buffer binding may span.
      */
-    public function raycaster(Grid $grid): GERaycaster
+    public function raycaster(Grid $grid): VulkanRaycaster
     {
         return new VulkanRaycaster($this, new VulkanCaster($this, $grid));
     }
 
     /**
-     * An RGBA8 image on the GPU, with a four-sample twin that antialiased shapes are drawn into.
-     *
-     * @throws GraphicsException When the size is below 1x1, or $format is not RGBA8: the only format it holds.
-     */
-    public function framebuffer(int $width, int $height, ?FormatSpec $format = null): GEFramebuffer
-    {
-        if ($width < 1 || $height < 1) {
-            throw GraphicsException::badSize($width, $height);
-        }
-        if (! is_null($format) && ! $format->equals(FormatSpec::rgba8())) {
-            throw VulkanException::because('a framebuffer holds RGBA8 only.');
-        }
-
-        return new VulkanFramebuffer($this, $width, $height);
-    }
-
-    /**
-     * A framebuffer of the stage's size. Shown through a swapchain over the view the stage lends, where it lends
-     * an NSView and the layer can be made; otherwise as pixels through the stage.
+     * A surface of the stage's size. Shown on the GPU through what the stage lends: an NSView (a swapchain, with
+     * ext-metal's CAMetalLayer there), a Qt widget (a swapchain, ext-qt with Vulkan), or a GTK overlay (dmabuf
+     * exports GTK composites, ext-gtk on Linux); otherwise as pixels through the stage.
      *
      * @throws GraphicsException When the stage has no size yet.
+     * @throws VulkanException When $format is not RGBA8: the only format it holds.
      */
-    public function attach(ActorStage $stage, ?FormatSpec $format = null): GEFramebuffer
+    public function surface(ActorStage $stage, ?FormatSpec $format = null): VulkanSurface
     {
         [$width, $height] = $stage->pixelSize();
         if ($width < 1 || $height < 1) {
             throw GraphicsException::stageHasNoSize();
         }
 
-        /** @var VulkanFramebuffer $framebuffer */
-        $framebuffer = $this->framebuffer($width, $height, $format)->onto($stage);
-
         // A stage that lends an NSView is shown in through a swapchain, when ext-appkit's view and ext-metal's
-        // CAMetalLayer are there to make the layer MoltenVK presents in; otherwise as pixels, through the stage.
+        // CAMetalLayer are there to make the layer MoltenVK presents in; one that lends a Qt widget, through a
+        // swapchain on the Vulkan window Qt makes in it; a GTK overlay, through dmabuf exports GTK shows as textures.
+        // Otherwise as pixels, through the stage.
+        $swapchain = null;
         $view = $stage->nativeSurface();
-        if ($this->presents && $view instanceof NSView && class_exists(\CAMetalLayer::class, false)) {
-            $surface = $this->surfaces[$view] ?? null;
-            if (is_null($surface)) {
-                $surface = VulkanSurface::over($this, $view);
-                if (! is_null($surface)) {
-                    $this->surfaces[$view] = $surface;
+        if (! is_null($view)) {
+            $swapchain = $this->surfaces[$view] ?? null;
+            if (is_null($swapchain)) {
+                $swapchain = match (true) {
+                    $view instanceof NSView && $this->presents && class_exists(\CAMetalLayer::class, false) => MetalSwapchain::over($this, $view),
+                    $view instanceof QWidget && $this->presents && class_exists(\QVulkanInstance::class, false) => QtSwapchain::over($this, $view),
+                    $view instanceof GtkOverlay && class_exists(\GdkDmabufTextureBuilder::class, false) => GtkPresenter::over($this, $view),
+                    default => null,
+                };
+                if (! is_null($swapchain)) {
+                    $this->surfaces[$view] = $swapchain;
                 }
             }
-            if (! is_null($surface)) {
-                $framebuffer->showIn($surface);
-            }
         }
 
-        return $framebuffer;
+        return $this->make($width, $height, $format, $stage, $swapchain);
     }
 
-    public function rasterizer(Edges $edges = Edges::ANTIALIASED): GERasterizer
+    /**
+     * A surface with no stage: drawn into and read back, or drawn onto another as an image.
+     *
+     * @throws GraphicsException When a side is less than 1.
+     * @throws VulkanException When $format is not RGBA8: the only format it holds.
+     */
+    public function offscreen(int $width, int $height, ?FormatSpec $format = null): VulkanSurface
     {
-        return new VulkanRasterizer($this, $edges);
-    }
-
-    /** @throws GraphicsException When $onto is another engine's framebuffer. */
-    public function painter(GEFramebuffer $onto): GEPainter
-    {
-        if ($onto->engine() !== $this || ! $onto instanceof VulkanFramebuffer) {
-            throw GraphicsException::foreignResource('vulkan', $onto->engine()->name());
+        if ($width < 1 || $height < 1) {
+            throw GraphicsException::badSize($width, $height);
         }
 
-        return new VulkanGEPainter($this, $onto, new VulkanPainter($this, $onto, recorder: is_null($this->recorder) ? null : ($this->recorder)()));
+        return $this->make($width, $height, $format, null, null);
+    }
+
+    /**
+     * An RGBA8 image on the GPU, with a four-sample twin that antialiased shapes are drawn into, and its
+     * painter, as a surface.
+     *
+     * @throws VulkanException
+     */
+    protected function make(int $width, int $height, ?FormatSpec $format, ?ActorStage $stage, ?VulkanPresenter $swapchain): VulkanSurface
+    {
+        if (! is_null($format) && ! $format->equals(FormatSpec::rgba8())) {
+            throw VulkanException::because('a surface holds RGBA8 only.');
+        }
+        $framebuffer = new VulkanFramebuffer($this, $width, $height);
+        $painter = new VulkanPainter($this, $framebuffer, recorder: is_null($this->recorder) ? null : ($this->recorder)());
+
+        return new VulkanSurface($this, $framebuffer, $painter, $stage, $swapchain);
     }
 
     /**
@@ -429,6 +439,32 @@ class VKLogicalDevice extends GraphicsEngine
         while ($this->submitted !== []) {
             $this->finish(array_shift($this->submitted));
         }
+    }
+
+    /**
+     * Finishes what the GPU has already done, oldest first, and runs what waited on it; waits for nothing.
+     *
+     * @internal
+     *
+     * @throws VulkanException
+     */
+    public function settle(): void
+    {
+        while ($this->submitted !== [] && vkGetFenceStatus($this->device, $this->slots[$this->submitted[0]]['fence']) === VK_SUCCESS) {
+            $this->finish(array_shift($this->submitted));
+        }
+    }
+
+    /** Whether something submitted is still with the GPU. @internal */
+    public function busy(): bool
+    {
+        return $this->submitted !== [];
+    }
+
+    /** Whether the device was made with the extension $name. @internal */
+    public function enabled(string $name): bool
+    {
+        return in_array($name, $this->extensions, true);
     }
 
     /**
@@ -1140,41 +1176,76 @@ class VKLogicalDevice extends GraphicsEngine
         return $this->pipelines[$key] = $pipelines[0];
     }
 
-    // Bytes to and from images, by host image copy. The image is in the GENERAL layout and the GPU is not using it.
+    // Bytes to and from images. In: by the command buffer, on every GPU. Out: by host image copy, where the GPU has it.
 
-    /** @internal @throws VulkanException */
-    public function hostGeneral(VkImage $image): void
+    /**
+     * The usage bits an image gets for its bytes to move: a transfer destination for writes, and the host transfer
+     * bit for reads where the GPU copies to the host (the bit is not allowed on a GPU without hostImageCopy).
+     *
+     * @internal
+     */
+    public function hostUsage(): int
     {
-        $transition = new VkHostImageLayoutTransitionInfo;
-        $transition->image = $image;
-        $transition->oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        $transition->newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        $transition->subresourceRange->aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        $transition->subresourceRange->levelCount = 1;
-        $transition->subresourceRange->layerCount = 1;
-        self::ok(vkTransitionImageLayout($this->device, 1, [$transition]), 'vkTransitionImageLayout');
+        return VK_IMAGE_USAGE_TRANSFER_DST_BIT | ($this->hostCopy ? VK_IMAGE_USAGE_HOST_TRANSFER_BIT : 0);
     }
 
-    /** @internal @throws VulkanException */
+    /**
+     * $image from UNDEFINED to the GENERAL layout, by a command buffer of its own: whatever is submitted after it sees
+     * the image in GENERAL.
+     *
+     * @internal
+     *
+     * @throws VulkanException
+     */
+    public function hostGeneral(VkImage $image): void
+    {
+        $commands = $this->commands();
+        $barrier = self::imageBarrier($image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+        vkCmdPipelineBarrier($commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, [], 0, [], 1, [$barrier]);
+        $this->submit($commands);
+    }
+
+    /**
+     * $texels into $region of $image (GENERAL), by a command buffer of its own: vkCmdUpdateBuffer into a pooled
+     * buffer, then vkCmdCopyBufferToImage. Whatever is submitted after it reads the bytes written; nothing waits.
+     *
+     * @internal
+     *
+     * @throws VulkanException
+     */
     public function hostWrite(VkImage $image, string $texels, Region $region): void
     {
-        $copy = new VkMemoryToImageCopy;
-        $copy->pHostPointer = $texels;
+        $commands = $this->commands();
+        $buffer = $this->staged($commands, self::words($texels), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        // what an earlier submission did with the image is finished before the copy writes it
+        $before = self::imageBarrier($image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vkCmdPipelineBarrier($commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, [], 0, [], 1, [$before]);
+        $copy = new VkBufferImageCopy;
+        $copy->bufferOffset = 0;
+        $copy->bufferRowLength = 0;
+        $copy->bufferImageHeight = 0;
         $copy->imageSubresource->aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         $copy->imageSubresource->layerCount = 1;
         [$copy->imageOffset->x, $copy->imageOffset->y] = [$region->x, $region->y];
         [$copy->imageExtent->width, $copy->imageExtent->height, $copy->imageExtent->depth] = [$region->width, $region->height, 1];
-        $info = new VkCopyMemoryToImageInfo;
-        $info->dstImage = $image;
-        $info->dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        $info->regionCount = 1;
-        $info->pRegions = [$copy];
-        self::ok(vkCopyMemoryToImage($this->device, $info), 'vkCopyMemoryToImage');
+        vkCmdCopyBufferToImage($commands, $buffer, $image, VK_IMAGE_LAYOUT_GENERAL, 1, [$copy]);
+        $after = self::imageBarrier($image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT);
+        vkCmdPipelineBarrier($commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, [], 0, [], 1, [$after]);
+        $this->submit($commands);
     }
 
-    /** @internal @throws VulkanException */
+    /**
+     * $region of $image (GENERAL, the GPU done with it) as bytes, by host image copy.
+     *
+     * @internal
+     *
+     * @throws VulkanException When the GPU has no host image copy: its pixels do not come back to PHP.
+     */
     public function hostRead(VkImage $image, Region $region, int $bytesPerPixel = 4): string
     {
+        if (! $this->hostCopy) {
+            throw VulkanException::because("{$this->gpu} has no host image copy (Vulkan 1.4, hostImageCopy): pixels drawn on it are not read back.");
+        }
         $copy = new VkImageToMemoryCopy;
         $copy->pHostPointer = str_repeat("\0", $region->width * $region->height * $bytesPerPixel);
         $copy->imageSubresource->aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1189,6 +1260,30 @@ class VKLogicalDevice extends GraphicsEngine
         self::ok(vkCopyImageToMemory($this->device, $info), 'vkCopyImageToMemory');
 
         return $copy->pHostPointer;
+    }
+
+    /** A barrier on the whole colour of $image, from $old to $new. */
+    protected static function imageBarrier(VkImage $image, int $old, int $new, int $srcAccess, int $dstAccess): VkImageMemoryBarrier
+    {
+        $barrier = new VkImageMemoryBarrier;
+        $barrier->srcAccessMask = $srcAccess;
+        $barrier->dstAccessMask = $dstAccess;
+        $barrier->oldLayout = $old;
+        $barrier->newLayout = $new;
+        $barrier->srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        $barrier->dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        $barrier->image = $image;
+        $barrier->subresourceRange->aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        $barrier->subresourceRange->levelCount = 1;
+        $barrier->subresourceRange->layerCount = 1;
+
+        return $barrier;
+    }
+
+    /** A Vulkan version number as major.minor. */
+    protected static function version(int $version): string
+    {
+        return ($version >> 22).'.'.(($version >> 12) & 0x3FF);
     }
 
     /** @internal @throws VulkanException */
@@ -1215,27 +1310,35 @@ class VKLogicalDevice extends GraphicsEngine
         return $this->modules[$name] = $module;
     }
 
-    /** @throws VulkanException */
-    protected function allocate(VkMemoryRequirements $requirements, int $required, int $preferred = 0): VkDeviceMemory
+    /**
+     * The first memory type $bits allows with every $required property, the first with $preferred too where one has.
+     *
+     * @internal
+     *
+     * @throws VulkanException When none allowed has the required properties.
+     */
+    public function memoryType(int $bits, int $required, int $preferred = 0): int
     {
         $type = null;
         foreach ($this->memoryTypes as $index => $candidate) {
-            if (($requirements->memoryTypeBits & (1 << $index)) === 0 || ($candidate->propertyFlags & $required) !== $required) {
+            if (($bits & (1 << $index)) === 0 || ($candidate->propertyFlags & $required) !== $required) {
                 continue;
             }
             if (($candidate->propertyFlags & $preferred) === $preferred) {
-                $type = $index;
-                break;
+                return $index;
             }
             $type ??= $index;
         }
-        if (is_null($type)) {
-            throw VulkanException::because('no memory type fits the request.');
-        }
 
+        return $type ?? throw VulkanException::because('no memory type fits the request.');
+    }
+
+    /** @throws VulkanException */
+    protected function allocate(VkMemoryRequirements $requirements, int $required, int $preferred = 0): VkDeviceMemory
+    {
         $allocate = new VkMemoryAllocateInfo;
         $allocate->allocationSize = $requirements->size;
-        $allocate->memoryTypeIndex = $type;
+        $allocate->memoryTypeIndex = $this->memoryType($requirements->memoryTypeBits, $required, $preferred);
         self::ok(vkAllocateMemory($this->device, $allocate, 0, $memory), 'vkAllocateMemory');
 
         return $memory;
@@ -1251,7 +1354,9 @@ class VKLogicalDevice extends GraphicsEngine
         vkEnumerateInstanceExtensionProperties(null, $count, null);
         vkEnumerateInstanceExtensionProperties(null, $count, $available);
         $listed = array_map(fn (VkExtensionProperties $e): string => $e->extensionName, $available ?? []);
-        $wanted = [VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, PHP_OS_FAMILY === 'Darwin' ? 'VK_EXT_metal_surface' : null];
+        // the surface extension of every platform a stage's toolkit may make a surface on: the toolkit makes it on this instance
+        $platforms = ['VK_EXT_metal_surface', 'VK_KHR_wayland_surface', 'VK_KHR_xcb_surface', 'VK_KHR_xlib_surface'];
+        $wanted = [VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, ...$platforms];
         $application = new VkApplicationInfo;
         $application->pApplicationName = 'venusian-vulkan';
         $application->apiVersion = VK_API_VERSION_1_4;
@@ -1268,7 +1373,7 @@ class VKLogicalDevice extends GraphicsEngine
         self::ok(vkCreateInstance($info, 0, $instance), 'vkCreateInstance');
         $this->instance = $instance;
         $this->surfaces = new WeakMap;
-        $this->presents = in_array(VK_KHR_SURFACE_EXTENSION_NAME, $enabled, true) && in_array('VK_EXT_metal_surface', $enabled, true);
+        $this->presents = in_array(VK_KHR_SURFACE_EXTENSION_NAME, $enabled, true) && array_intersect($platforms, $enabled) !== [];
 
         self::ok(vkEnumeratePhysicalDevices($this->instance, $count, null), 'vkEnumeratePhysicalDevices');
         self::ok(vkEnumeratePhysicalDevices($this->instance, $count, $devices), 'vkEnumeratePhysicalDevices');
@@ -1311,21 +1416,25 @@ class VKLogicalDevice extends GraphicsEngine
         vkEnumerateDeviceExtensionProperties($this->physical, null, $count, null);
         vkEnumerateDeviceExtensionProperties($this->physical, null, $count, $available);
         $listed = array_map(fn (VkExtensionProperties $e): string => $e->extensionName, $available ?? []);
-        $extensions = array_values(array_filter([VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME], fn (string $name): bool => in_array($name, $listed, true)));
+        // dmabuf export (Linux): frames handed to a toolkit that composites them; the foreign queue family, where listed, to release them to
+        $exporting = ['VK_KHR_external_memory_fd', 'VK_EXT_external_memory_dma_buf', 'VK_EXT_queue_family_foreign'];
+        $extensions = array_values(array_filter([VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME, ...$exporting], fn (string $name): bool => in_array($name, $listed, true)));
+        $this->extensions = $extensions;
         $this->presents = $this->presents && in_array(VK_KHR_SWAPCHAIN_EXTENSION_NAME, $extensions, true);
 
         $hostCopy = new VkPhysicalDeviceHostImageCopyFeatures;
         $probe = new VkPhysicalDeviceFeatures2;
         $probe->pNext = $hostCopy;
         vkGetPhysicalDeviceFeatures2($this->physical, $probe);
-        if ($properties->apiVersion < VK_API_VERSION_1_4 || ! $hostCopy->hostImageCopy) {
-            throw VulkanException::because("{$this->gpu} needs Vulkan 1.4 with the hostImageCopy feature: bytes go to and from images by host image copy.");
+        if ($properties->apiVersion < VK_API_VERSION_1_3) {
+            throw VulkanException::because("{$this->gpu} has Vulkan ".self::version($properties->apiVersion).'; the engine needs 1.3.');
         }
+        $this->hostCopy = $properties->apiVersion >= VK_API_VERSION_1_4 && $hostCopy->hostImageCopy;
         if (! $probe->features->sampleRateShading) {
             throw VulkanException::because("{$this->gpu} lacks sampleRateShading: curved edges are worked out once a sample.");
         }
         $enableHost = new VkPhysicalDeviceHostImageCopyFeatures;
-        $enableHost->hostImageCopy = true;
+        $enableHost->hostImageCopy = $this->hostCopy;
         $enabled = new VkPhysicalDeviceFeatures;
         $enabled->sampleRateShading = true;
         $queueInfo = new VkDeviceQueueCreateInfo;
@@ -1333,7 +1442,8 @@ class VKLogicalDevice extends GraphicsEngine
         $queueInfo->queueCount = 1;
         $queueInfo->pQueuePriorities = [1.0];
         $create = new VkDeviceCreateInfo;
-        $create->pNext = $enableHost;
+        // the feature's struct only goes to a device that knows it
+        $create->pNext = $this->hostCopy ? $enableHost : null;
         $create->queueCreateInfoCount = 1;
         $create->pQueueCreateInfos = [$queueInfo];
         $create->pEnabledFeatures = $enabled;
@@ -1505,6 +1615,7 @@ class VKLogicalDevice extends GraphicsEngine
             [$this->slots, $this->submitted, $this->vertexPool, $this->pipelines, $this->passes, $this->modules] = [[], [], [], [], [], []];
         }
         if (isset($this->instance)) {
+            QtSwapchain::forget($this);
             vkDestroyInstance($this->instance, 0);
             unset($this->instance);
         }

@@ -16,7 +16,7 @@ class VenusianVulkanServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if (extension_loaded('vulkan')) {
-            Gfx::manager()->extend('vulkan', fn (Backend $backend) => new VKLogicalDevice($backend, recorder: fn () => Recorders::driver()->recorder()), Backend::GPU);
+            Gfx::extend('vulkan', fn (Backend $backend) => new VKLogicalDevice($backend, recorder: fn () => Recorders::driver()->recorder()), Backend::GPU);
         }
     }
 }

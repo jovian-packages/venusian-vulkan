@@ -318,7 +318,7 @@ class VulkanCaster extends Raycaster
         }
 
         $device = $this->device;
-        [$image, $memory] = $device->image(self::HITS_FORMAT, $width, $height, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+        [$image, $memory] = $device->image(self::HITS_FORMAT, $width, $height, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | $device->hostUsage());
         $device->hostGeneral($image);
         $view = $device->view($image, self::HITS_FORMAT, VK_IMAGE_ASPECT_COLOR_BIT);
         [$pool, [$set]] = $device->samplerSets(1);
@@ -363,7 +363,7 @@ class VulkanCaster extends Raycaster
     protected function directionImage(int $width, int $height): array
     {
         $device = $this->device;
-        [$image, $memory] = $device->image(VK_FORMAT_R32G32_SFLOAT, $width, $height, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+        [$image, $memory] = $device->image(VK_FORMAT_R32G32_SFLOAT, $width, $height, 1, VK_IMAGE_USAGE_SAMPLED_BIT | $device->hostUsage());
         $device->hostGeneral($image);
         $view = $device->view($image, VK_FORMAT_R32G32_SFLOAT, VK_IMAGE_ASPECT_COLOR_BIT);
         [$pool, [$set]] = $device->samplerSets(1);
@@ -489,7 +489,7 @@ class VulkanCaster extends Raycaster
         }
 
         $device = $this->device;
-        [$image, $memory] = $device->image($format, $width, $height, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+        [$image, $memory] = $device->image($format, $width, $height, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | $device->hostUsage());
         $device->hostGeneral($image);
         $view = $device->view($image, $format, VK_IMAGE_ASPECT_COLOR_BIT);
         [$pool, [$set]] = $device->samplerSets(1);

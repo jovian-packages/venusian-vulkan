@@ -6,7 +6,6 @@ use Surface\Contracts\Rendering\Framebuffers\DamageGranularity;
 use Surface\Contracts\Rendering\Framebuffers\FormatSpec;
 use Surface\Contracts\Rendering\Framebuffers\Region;
 use Surface\Contracts\Rendering\Painting\PaintTarget;
-use Surface\Graphics\GEFramebuffer;
 use Surface\NutsAndBolts\Color;
 use VkBuffer;
 use VkClearColorValue;
@@ -30,8 +29,8 @@ use VkViewport;
 
 /**
  * The vulkan engine's framebuffer: an RGBA8 image on the GPU holding premultiplied colour, and a
- * four-sample twin that antialiased shapes are drawn into and resolved from. read() and write()
- * take straight colour, as every GEFramebuffer does: the GPU converts on the way out and in.
+ * four-sample twin that antialiased shapes are drawn into and resolved from. pixels() gives
+ * straight colour: the GPU converts on the way out.
  *
  * A write to the image leaves the twin behind; it is filled from the image again before the next
  * antialiased draw. Drawing is handed to the GPU and not waited for: the queue runs it in order,
@@ -41,7 +40,7 @@ use VkViewport;
  * memory where the GPU has that. A transient framebuffer (a layer's sheet) holds its samples the same
  * way: it is only ever drawn from transparent black, so only its single-sample image is kept.
  */
-class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
+class VulkanFramebuffer implements PaintTarget
 {
     /** Samples a pixel when edges are antialiased. */
     public const int SAMPLES = 4;
@@ -66,10 +65,8 @@ class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
 
     protected VkDescriptorPool $pool;
 
-    /** Reads the image; reads the staging image. */
+    /** Reads the image. */
     protected VkDescriptorSet $imageSet;
-
-    protected VkDescriptorSet $stagingSet;
 
     /** Whether the four-sample twin is behind the image: written to since it was last resolved. */
     protected bool $stale = false;
@@ -81,17 +78,15 @@ class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
         protected readonly int $height,
         protected readonly bool $transient = false,
     ) {
-        parent::__construct($device);
-
         $color = VKLogicalDevice::COLOR;
-        $this->image = $this->make($color, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        $this->image = $this->make($color, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | $this->device->hostUsage(), VK_IMAGE_ASPECT_COLOR_BIT);
         // a layer's sheet is drawn from transparent black each frame: its samples only live inside a pass
         $this->samples = $this->make($color, self::SAMPLES, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, transient: $transient);
         $this->stencil = $this->make($device->stencilFormat(), self::SAMPLES, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_STENCIL_BIT, transient: true);
         $this->hardStencil = $this->make($device->stencilFormat(), 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_STENCIL_BIT, transient: true);
         $device->hostGeneral($this->image[0]);
 
-        [$this->pool, [$this->imageSet, $this->stagingSet]] = $device->samplerSets(2);
+        [$this->pool, [$this->imageSet]] = $device->samplerSets(1);
         $device->point($this->imageSet, $this->image[2]);
 
         // defined from the start: transparent black, as every new framebuffer holds
@@ -345,38 +340,6 @@ class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
         return $this->image[0];
     }
 
-    /** What a stage's view was given to show frames in, when it lent one. */
-    protected ?VulkanSurface $surface = null;
-
-    /**
-     * Shows it in $surface from now on.
-     *
-     * @internal
-     */
-    public function showIn(VulkanSurface $surface): static
-    {
-        $this->surface = $surface;
-
-        return $this;
-    }
-
-    /**
-     * In a surface over the view the stage lent, the GPU copies the image to the swapchain's next image and
-     * shows it: nothing comes back to the CPU, and the copy is not waited for. Otherwise as pixels, through
-     * the stage. On a paced stage this runs once a refresh.
-     *
-     * @throws VulkanException
-     */
-    protected function show(): void
-    {
-        if (is_null($this->surface)) {
-            parent::show();
-
-            return;
-        }
-        $this->surface->show($this, $this->stage()->pixelScale());
-    }
-
     /** @internal */
     public static function scissor(VkCommandBuffer $commands, Region $region): void
     {
@@ -386,8 +349,18 @@ class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
         vkCmdSetScissor($commands, 0, 1, [$rect]);
     }
 
-    /** @throws VulkanException */
-    protected function readRgba8(Region $region): string
+    /** The device it is on: a framebuffer works only with that device's painters and casters. */
+    public function device(): VKLogicalDevice
+    {
+        return $this->device;
+    }
+
+    /**
+     * $region's pixels as straight RGBA8, rows from the top. Waits for what the GPU is drawing.
+     *
+     * @throws VulkanException
+     */
+    public function pixels(Region $region): string
     {
         // the image's premultiplied colour, straight, into the staging image; then its bytes out
         $commands = $this->device->commands();
@@ -396,20 +369,6 @@ class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
         $this->device->sync();
 
         return $this->device->hostRead($this->staging()[0], $region);
-    }
-
-    /** @throws VulkanException */
-    protected function writeRgba8(string $rgba8, Region $region): void
-    {
-        // the staging image is the CPU's to write once nothing submitted is still reading it
-        $staging = $this->staging();
-        $this->device->sync();
-        $this->device->hostWrite($staging[0], $rgba8, $region);
-
-        $commands = $this->device->commands();
-        $this->convert($commands, 'premultiply', $this->stagingSet, 'plain', $region);
-        $this->device->submit($commands);
-        $this->stale = true;
     }
 
     /**
@@ -532,9 +491,8 @@ class VulkanFramebuffer extends GEFramebuffer implements PaintTarget
     protected function staging(): array
     {
         if (is_null($this->staging)) {
-            $this->staging = $this->make(VKLogicalDevice::COLOR, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+            $this->staging = $this->make(VKLogicalDevice::COLOR, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | $this->device->hostUsage(), VK_IMAGE_ASPECT_COLOR_BIT);
             $this->device->hostGeneral($this->staging[0]);
-            $this->device->point($this->stagingSet, $this->staging[2]);
         }
 
         return $this->staging;

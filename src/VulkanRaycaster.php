@@ -8,22 +8,21 @@ use Surface\Contracts\Rendering\Raycasting\Grid;
 use Surface\Contracts\Rendering\Raycasting\Hit;
 use Surface\Contracts\Rendering\Raycasting\Hits;
 use Surface\Contracts\Rendering\Raycasting\Scenery;
-use Surface\Graphics\GEFramebuffer;
-use Surface\Graphics\GERaycaster;
+use Surface\Contracts\Graphics\DrawingSurface;
+use Surface\Contracts\Graphics\GraphicsException;
+use Surface\Contracts\Graphics\Raycaster;
 
 /**
- * The vulkan engine's raycaster: a view is walked and drawn on the GPU, on a vulkan framebuffer,
+ * The vulkan engine's raycaster: a view is walked and drawn on the GPU, on a vulkan surface,
  * without leaving it; rays whose hits come back to the caller are walked in one GPU pass a call
  * (see VulkanCaster).
  */
-class VulkanRaycaster extends GERaycaster
+class VulkanRaycaster implements Raycaster
 {
     public function __construct(
-        VKLogicalDevice $engine,
+        protected readonly VKLogicalDevice $engine,
         protected readonly VulkanCaster $caster,
-    ) {
-        parent::__construct($engine);
-    }
+    ) {}
 
     public function grid(): Grid
     {
@@ -54,9 +53,23 @@ class VulkanRaycaster extends GERaycaster
         return $this->caster->view($camera, $width, $height, $scenery, $reach);
     }
 
-    protected function paintView(Camera $camera, Scenery $scenery, GEFramebuffer $onto, Region $where, float $reach): void
+    /**
+     * What $camera sees, over $where on the surface, walked and drawn on the GPU.
+     *
+     * @throws GraphicsException When $onto is another engine's, or $where is not inside it.
+     */
+    public function paint(Camera $camera, Scenery $scenery, DrawingSurface $onto, ?Region $where = null, float $reach = INF): static
     {
-        /** @var VulkanFramebuffer $onto mine() made sure */
-        $this->caster->paintOn($camera, $scenery, $onto, $where, $reach);
+        if (! $onto instanceof VulkanSurface || $onto->engine() !== $this->engine) {
+            throw GraphicsException::foreignResource('vulkan', $onto->engine()->name());
+        }
+        $whole = Region::wholeSurface($onto->width(), $onto->height());
+        $where ??= $whole;
+        if ($where->isEmpty() || $where->x < 0 || $where->y < 0 || $where->right() > $whole->width || $where->bottom() > $whole->height) {
+            throw GraphicsException::outsideSurface($where, $whole->width, $whole->height);
+        }
+        $onto->frame(fn (VulkanFramebuffer $framebuffer) => $this->caster->paintOn($camera, $scenery, $framebuffer, $where, $reach));
+
+        return $this;
     }
 }

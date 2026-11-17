@@ -21,7 +21,7 @@ use Surface\Contracts\Graphics\Effects\Noise;
 use Surface\Contracts\Graphics\Effects\NoiseType;
 use Surface\Contracts\Graphics\Effects\Table;
 use Surface\Contracts\Rendering\Framebuffers\Framebuffer;
-use Surface\VelvetGE\Framebuffers\PHPLand\PHPLandFilters;
+use VelvetGE\Framebuffers\PHP\PHPLandFilters;
 use VkClearColorValue;
 use VkClearValue;
 use VkCommandBuffer;
@@ -400,7 +400,7 @@ class VulkanFilters
         }
 
         $device = $this->device;
-        [$image, $memory] = $device->image(VKLogicalDevice::COLOR, $w, $h, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+        [$image, $memory] = $device->image(VKLogicalDevice::COLOR, $w, $h, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | $device->hostUsage());
         $device->hostGeneral($image);
         $view = $device->view($image, VKLogicalDevice::COLOR, VK_IMAGE_ASPECT_COLOR_BIT);
         [$pool, [$set]] = $device->samplerSets(1);
