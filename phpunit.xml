@@ -5,7 +5,7 @@
          colors="true">
     <testsuites>
         <testsuite name="venusian-vulkan">
-            <directory suffix="Test.php">./tests</directory>
+            <directory suffix="Test.php">./tests/Engine</directory>
         </testsuite>
     </testsuites>
 </phpunit>

@@ -1,22 +1,28 @@
 <?php
 
-namespace Jovian\Engines\Vulkan\Providers;
+namespace Jovian\Rendering\Vulkan\Providers;
 
-use Jovian\Engines\Vulkan\VKLogicalDevice;
-use Surface\Contracts\Graphics\Backend;
-use Surface\Graphics\Gfx;
-use Surface\Rendering\Recorders;
+use Jovian\Rendering\Vulkan\Engine\VulkanEngine;
+use Surface\Engines\EngineManager;
+use Voyager\Contracts\Core\FrameworkCore;
 use Voyager\NutsAndBolts\ServiceProvider;
 
-/** Registers the 'vulkan' engine with Graphics, on the GPU backend. */
 class VenusianVulkanServiceProvider extends ServiceProvider
 {
-    public function register(): void {}
+    public function register(): void
+    {
+        $this->callAfterResolving('engines', function (EngineManager $engines): void {
+            $engines->extend('vulkan', fn (FrameworkCore $app) => new VulkanEngine(
+                $app->make('config')->get('vulkan.engine.device'),
+                (int) $app->make('config')->get('vulkan.engine.samples', 4),
+            ));
+        });
+    }
 
     public function boot(): void
     {
-        if (extension_loaded('vulkan')) {
-            Gfx::extend('vulkan', fn (Backend $backend) => new VKLogicalDevice($backend, recorder: fn () => Recorders::driver()->recorder()), Backend::GPU);
-        }
+        $source = realpath($raw = __DIR__.'/../../config/vulkan.php') ?: $raw;
+        $this->publishes([$source => $this->app->configPath('vulkan.php')], 'vulkan-config');
+        $this->mergeConfigFrom($source, 'vulkan');
     }
 }

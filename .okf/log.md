@@ -1,5 +1,9 @@
 # Log
 
+## 2026-11-29
+
+* The `vulkan` engine on Topside's engine contracts replaces the engine, the CPU frames and the CPU drawer: a graphics card chosen and the software device refused, a frame that clears to transparent, `PixelMemory` by `vkCmdCopyImageToBuffer` into a mapped buffer. It draws no path. [engine](architecture/engine.md), [shaders](architecture/shaders.md), [paths](design/paths.md), [testing](runbooks/testing.md)
+
 ## 2026-11-08
 
 * Host data moves through `vkCmdUpdateBuffer` (the frame's vertices, in chunks of 65,536 bytes into a pooled device-local buffer) and the Vulkan 1.4 host image copies (`vkCopyMemoryToImage` for sources, the atlas, filter data and the blank image; `vkCopyImageToMemory` for readbacks), with `vkTransitionImageLayout` for the first layout. The instance asks for 1.4; the device needs `hostImageCopy` and is refused by name without it. `hostBuffer()`, `stage()` and the host buffer pool are gone; the package needs only ext-vulkan and ext-posi. Parity 63/63 and the ring test pass on MoltenVK with a scratch build of ext-vulkan; lists and data tabs at scale 2 cost 21 and 39 ms CPU a frame, as before. Not run on Linux or the Pi.

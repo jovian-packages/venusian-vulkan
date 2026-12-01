@@ -1,11 +1,11 @@
 ---
 type: Runbook
 title: Testing
-description: Real-GPU Pest suite on the Mac (MoltenVK) and the Pi (V3DV) with Surface's GpuParity; temporary path repository; php84, zhp, Pi php in the Wayland session.
+description: Pest on the machine's graphics card under ZTS PHP, from a workbench copy with path repositories to topside and the framework; never vendor in the repo root.
 resource: tests/
-tags: [vulkan, moltenvk, v3dv, pest]
+tags: [vulkan, moltenvk, pest]
 status: draft
-generated: { by: claude-opus/5.5, at: 2026-10-06T12:00:00Z }
+generated: { by: claude-sonnet/5.5, at: 2026-11-30T04:34:51Z }
 sources:
   - id: pest
     resource: tests/Pest.php
@@ -14,15 +14,12 @@ sources:
 
 # Steps
 
-* The suite runs the real GPU. `tests/Pest.php` fails with a message without ext-vulkan.
-* `tests/Pest.php` requires Surface's `GpuParity` from the sibling checkout (`dev/venusian/surface/tests`); `SURFACE_TESTS` overrides the directory.
-* Surface's 0.11 splits are not on Packagist: add a path repository to `<surface>/src/Surface/*` for the run, `composer update`. Keep the committed `composer.json` aside and put it back before every commit.
-* Mac: `php84 -d memory_limit=128M vendor/bin/pest`, then `zhp` (ZTS). MoltenVK through Homebrew's loader; portability enumeration and the portability subset are enabled where listed.
-* `tests/PresentTest.php` presents into a `CAMetalLayer` with no view (ext-metal): Mac only. Off macOS those tests skip.
-* `tests/DmabufTest.php`: the export on Linux with the two extensions (V3DV); its first test runs everywhere (no export before adopting; without the extensions, the refusal naming them).
-* Pi: copy the package and Surface (`src`, `tests/Support`) without `vendor`, path repository `../surface/src/Surface/*`, then `WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 SURFACE_TESTS=<copy>/tests php -d memory_limit=128M vendor/bin/pest`. V3DV's loader finds the display through the session.
-* Cleanup: `rm -rf vendor composer.lock composer.json.committed .phpunit.cache .phpunit.result.cache`; remove the Pi copy.
+* The suite needs ext-vulkan and a graphics card; the `c` recorder's cases need ext-drawlist.[^pest]
+* Workbench, never the repo root: copy the package without `vendor/`, `.git` and lock files to `<scratch>/jovian/venusian-vulkan`, beside links `<scratch>/venusian/topside` and `<scratch>/venusian/framework`. There, `composer config repositories.topside '{"type": "path", "url": "../../venusian/topside"}'`, the same for `framework`, and `composer update`.
+* Mac: `XDEBUG_MODE=off zhp vendor/bin/pest`.
+* `phpunit.xml` runs `tests/Engine`. `tests/Presenters` and `tests/present.php` belong to the presenters, which the engine does not use.
+* The software device refusal is tested on `VulkanDevice::choose()` with listed devices, since a Mac lists no software device.
+* A pixel assertion reads single pixels at chosen points through `at(PixelMemory $memory, int $x, int $y)`, the four bytes in memory order. No test reads a whole frame, and the package reads none.
+* After: delete the workbench. The repo keeps no `vendor/` and no lock file.
 
-# Expected
-
-* Mac php84 and zhp: every test passes. Pi: every test passes but the Mac-only presenting tests. `GpuParity` 21/21 on both.
+[^pest]: tests/Pest.php

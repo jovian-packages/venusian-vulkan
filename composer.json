@@ -1,15 +1,13 @@
 {
     "name": "jovian/venusian-vulkan",
-    "description": "The 'vulkan' graphics engine for Venusian Topside: a device, framebuffer and rasterizer over ext-vulkan, on MoltenVK or any Vulkan GPU with host image copies.",
+    "description": "Vulkan for Venusian Topside: a drawing engine on the graphics card, through ext-vulkan.",
     "type": "library",
     "keywords": [
         "framework",
         "venusian",
-        "surface",
-        "drawing",
-        "gpu",
-        "vulkan",
-        "moltenvk"
+        "topside",
+        "rendering",
+        "vulkan"
     ],
     "license": "MIT",
     "homepage": "https://venusian.projectsaturnstudios.com/ecosystem/jovian/venusian-vulkan/0.11.x",
@@ -29,16 +27,21 @@
         "venusian/topside": "^0.11.5"
     },
     "require-dev": {
-        "pestphp/pest": "^4"
+        "pestphp/pest": "^4",
+        "venusian/framework": "^0.11.2"
+    },
+    "suggest": {
+        "ext-qt": "^0.11.0: the vulkan graphics engine on a Qt canvas (qt.widget), with Qt built with Vulkan",
+        "ext-gtk": "^0.11.0: reading frames back in this package's checks (GBytes)"
     },
     "autoload": {
         "psr-4": {
-            "Jovian\\Engines\\Vulkan\\": "src/"
+            "Jovian\\Rendering\\Vulkan\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "Jovian\\Engines\\Vulkan\\Tests\\": "tests/"
+            "Jovian\\Rendering\\Vulkan\\Tests\\": "tests/"
         }
     },
     "config": {
@@ -53,13 +56,10 @@
         },
         "venusian": {
             "providers": [
-                "Jovian\\Engines\\Vulkan\\Providers\\VenusianVulkanServiceProvider"
+                "Jovian\\Rendering\\Vulkan\\Providers\\VenusianVulkanServiceProvider"
             ]
         }
     },
     "minimum-stability": "dev",
-    "prefer-stable": true,
-    "suggest": {
-        "ext-metal": "On macOS, presenting into a canvas's CAMetalLayer goes through vkCreateMetalSurfaceEXT over ext-metal's layer."
-    }
+    "prefer-stable": true
 }

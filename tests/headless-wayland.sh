@@ -1,14 +1,12 @@
 #!/bin/bash
-# Runs a check script inside the application in the current directory (`php computer probe`), under a private
-# headless labwc: its own runtime directory, no physical output, no autostart. The desktop session and its
-# screen are not touched.
+# Runs a command under a private headless labwc: its own runtime directory, no physical output, no autostart.
+# The desktop session and its screen are not touched. Qt and GTK are told to use it.
 #
-#   cd /path/to/app && /path/to/venusian-vulkan/tests/headless-wayland.sh /path/to/check.php
+#   cd /path/to/topside-dev && /path/to/venusian-vulkan/tests/headless-wayland.sh php /path/to/venusian-vulkan/tests/demo.php
 #
 # WLR_RENDERER picks the compositor's renderer: pixman (default) composites a window's pixels unchanged.
-# PHP picks the binary (default: php).
 set -u
-[ $# -eq 1 ] || { echo "usage: $0 /path/to/check.php" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 command [argument ...]" >&2; exit 2; }
 command -v labwc >/dev/null || { echo "needs labwc" >&2; exit 2; }
 RT=$(mktemp -d /tmp/headless-wayland.XXXX)
 chmod 700 "$RT"
@@ -25,7 +23,7 @@ if [ -z "$SOCKET" ]; then
     kill $LABWC 2>/dev/null; rm -rf "$RT"; exit 2
 fi
 export WAYLAND_DISPLAY=$(basename "$SOCKET")
-QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland timeout 300 "${PHP:-php}" computer probe --execute "require '$1';"
+QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland timeout 300 "$@"
 STATUS=$?
 kill $LABWC 2>/dev/null
 wait $LABWC 2>/dev/null
