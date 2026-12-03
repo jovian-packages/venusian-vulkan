@@ -1,12 +1,12 @@
 {
     "name": "jovian/venusian-vulkan",
-    "description": "Vulkan for Venusian Topside: a drawing engine on the graphics card, through ext-vulkan.",
+    "description": "The 'vulkan' GPU driver for Venusian topside: one Vulkan device for the process, its textures, buffers, shaders, pipelines and passes, and the surfaces it presents into, through ext-vulkan.",
     "type": "library",
     "keywords": [
         "framework",
         "venusian",
         "topside",
-        "rendering",
+        "gpu",
         "vulkan"
     ],
     "license": "MIT",
@@ -24,15 +24,20 @@
     "require": {
         "php": "~8.4.27||^8.5.12",
         "ext-vulkan": "^0.11.0",
-        "venusian/topside": "^0.11.5"
+        "venusian-surface/contracts": "^0.11.0",
+        "venusian-surface/engines": "^0.11.0",
+        "venusian-surface/gpu": "^0.11.0",
+        "venusian-surface/nuts-and-bolts": "^0.11.0",
+        "venusian-voyager/nuts-and-bolts": "^0.11.0"
     },
     "require-dev": {
+        "ext-posi": "*",
         "pestphp/pest": "^4",
-        "venusian/framework": "^0.11.2"
+        "venusian/framework": "^0.11.2",
+        "venusian/topside": "^0.11.0"
     },
     "suggest": {
-        "ext-qt": "^0.11.0: the vulkan graphics engine on a Qt canvas (qt.widget), with Qt built with Vulkan",
-        "ext-gtk": "^0.11.0: reading frames back in this package's checks (GBytes)"
+        "ext-posi": "Only for the test suite: it allocates and writes the memory the tests hand over as an address, and reads the pixels read() answers. The package itself does not use it."
     },
     "autoload": {
         "psr-4": {

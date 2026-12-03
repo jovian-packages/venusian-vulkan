@@ -1,18 +1,11 @@
 # jovian/venusian-vulkan
 
-The `vulkan` drawing engine for Venusian Topside. It draws on a graphics card, into an image there, with no window, through ext-vulkan.
-
-## Where it sits
-
-```
-EngineManager (Topside) → VulkanEngine (this package) → ext-vulkan → Vulkan loader → V3DV | MoltenVK
-```
+The `vulkan` GPU driver for Venusian topside: one Vulkan device for the process, its textures, buffers, shaders, pipelines and passes, and the surfaces it presents into, through ext-vulkan.
 
 ## Requirements
 
-- PHP 8.4, ext-vulkan ^0.11, `venusian/topside` ^0.11.5.
-- A graphics card Vulkan lists with a graphics queue. Vulkan's software device is refused by name.
-- macOS: Homebrew `vulkan-loader`, `vulkan-headers`, `molten-vk`.
+- PHP 8.4 and ext-vulkan ^0.11.0, with a Vulkan loader and driver (MoltenVK on macOS).
+- The test suite also needs ext-posi, and the package does not. ext-posi writes the memory a test hands over as an address and reads the pixels `read()` answers; it is in `require-dev` and `suggest`, never `require`. A test that needs it is skipped where it is not loaded.
 
 ## Install
 
@@ -20,43 +13,46 @@ EngineManager (Topside) → VulkanEngine (this package) → ext-vulkan → Vulka
 composer require jovian/venusian-vulkan
 ```
 
-Provider discovered through `extra.venusian.providers`. It registers `vulkan` on `app('engines')`.
+The provider is discovered through `extra.venusian.providers` and registers the `vulkan` driver with topside's GPU component.
 
 ## Usage
 
+With `GPU_DRIVER=vulkan`, topside's `Gpu` gives the Vulkan device:
+
 ```php
-use Surface\Engines\PixelMemory;
+use Surface\Gpu\Gpu;
+use Surface\Gpu\PassSpec;
+use Surface\Gpu\TextureSpec;
+use Surface\NutsAndBolts\Color;
+use Surface\NutsAndBolts\FormatSpec;
+use Surface\Contracts\Gpu\TextureUse;
+use Surface\Contracts\Gpu\TextureFormat;
 
-$engine = app('engines')->driver('vulkan');
-$frame = $engine->frame(320, 240);
+$device = Gpu::device();
+$texture = $device->texture(new TextureSpec(320, 240, TextureFormat::RGBA8, [TextureUse::TARGET]));
 
-$recorder = app('graphics.recorders')->driver();
-$frame->draw($recorder->list($recorder->group()));    // clears to transparent
+$commands = $device->commands();
+$commands->render(new PassSpec($texture, clear: new Color(1.0, 0.5, 0.0, 1.0)))->end();
+$commands->submit();
 
-$memory = $frame->give(PixelMemory::class);           // the card copies its image to host memory now
-// $memory->address, ->width, ->height, ->stride, ->order, ->premultiplied, ->owner
+$memory = $device->read($texture, FormatSpec::rgba8Premultiplied());   // a PixelMemory, top row first
 ```
 
-## What it draws
+A shader is handed over as SPIR-V, named `spirv`, with its entry point, bound as SDL's GPU API lays it out:
 
-A frame clears to transparent. The engine draws no path: `draw()` refuses a list with a picture that draws something, and `supports()` answers false for every `Capability`.
+| What a shader binds | Where it is in `spirv` |
+|---|---|
+| vertex texture slot n, with its sampler | set 0, binding n |
+| vertex uniform-block slot n | set 1, binding n |
+| fragment texture slot n, with its sampler | set 2, binding n |
+| fragment uniform-block slot n | set 3, binding n |
+| vertex buffer n | binding n of the vertex input |
 
-## Pixels
+`Gpu::target($info)` answers the target for a place lent as the create-info of a surface, on macOS a `VkMetalSurfaceCreateInfoEXT`; the driver makes the surface on its own instance and knows the place by its layer. Its images have the size the surface reports, and `present()` copies what fits.
 
-PHP reads and writes no pixel. `give(PixelMemory::class)` has the card copy the frame's image into a buffer that stays mapped, and `PixelMemory` carries that address: four bytes a pixel in `ChannelOrder::BGRA`, colour multiplied by alpha, rows top down, stride `width × 4`. The same memory is written by each `give()` of a frame. `PixelMemory::$owner` keeps it, past the frame's `release()` too.
+## Earlier code
 
-## Configuration
-
-`config/vulkan.php`, published with the `vulkan-config` tag.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `vulkan.engine.device` | `null` | a graphics card by its `deviceName`; `null` takes the first with a graphics queue |
-| `vulkan.engine.samples` | `4` | samples a pixel is drawn with; the highest count at or under it that the card has |
-
-## Testing
-
-See [.okf/runbooks/testing.md](.okf/runbooks/testing.md).
+The package's earlier engines, presenters, shaders and tests are kept in `deprecated/`, `deprecated2/` and `deprecated3/`. None is autoloaded or run.
 
 ## Security
 
@@ -64,4 +60,4 @@ See [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT.
+MIT. See [LICENSE](LICENSE).

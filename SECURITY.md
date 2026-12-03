@@ -21,9 +21,7 @@ weighed for the release line in development; before 1.0 there is no response-tim
 
 ## Security model
 
-- The shaders are the package's own committed SPIR-V files, never user input.
-- A `LentSurface` handle is an address trusted to be a `VkSurfaceKHR` made against this device's instance, or a `CAMetalLayer`, ext-vulkan's `fromPointer` rule. It comes only from a toolkit package's canvas.
-- Mapped-memory reads and writes are sized by the region and the framebuffer: `VulkanFramebuffer` refuses a region outside the target and an upload whose bytes do not fill its region exactly, and each staging buffer is made for exactly those bytes.
-- `vk_read_mapped` and `vk_write_mapped` run only on addresses this device mapped from its own staging memory, inside the mapping's size.
-- Image sources are read through `toRgba8()` and uploaded at the source framebuffer's own size; a source or target past `maxImageDimension2D` is refused before Vulkan sees it.
-- Once the canvas releases its surface the device destroys the swapchain and presents nothing more.
+- A shader's SPIR-V is the caller's, handed to Vulkan as it is; Vulkan's refusal comes back as a `GpuException`.
+- `upload()` and `pixels()` read the caller's memory at the address and length given, trusted as ext-vulkan trusts an address. A length and an offset are multiples of four bytes, and pixels must fit the texture at the place given.
+- `read()` answers memory Vulkan allocates in a host-visible buffer, mapped while the `PixelMemory`'s owner lives.
+- A place is lent as a surface create-info; the driver makes the surface on its own instance and knows it by its layer.

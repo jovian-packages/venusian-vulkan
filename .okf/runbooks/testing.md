@@ -1,25 +1,25 @@
 ---
 type: Runbook
 title: Testing
-description: Pest on the machine's graphics card under ZTS PHP, from a workbench copy with path repositories to topside and the framework; never vendor in the repo root.
+description: On the card, pixels read through ext-posi, one test file at a time; nothing presents.
 resource: tests/
 tags: [vulkan, moltenvk, pest]
 status: draft
-generated: { by: claude-sonnet/5.5, at: 2026-11-30T04:34:51Z }
+generated: { by: claude-opus/5.5, at: 2026-12-03T04:58:02Z }
 sources:
   - id: pest
     resource: tests/Pest.php
     title: tests/Pest.php
+  - id: card
+    resource: tests/Support/card.php
+    title: tests/Support/card.php
 ---
 
 # Steps
 
-* The suite needs ext-vulkan and a graphics card; the `c` recorder's cases need ext-drawlist.[^pest]
-* Workbench, never the repo root: copy the package without `vendor/`, `.git` and lock files to `<scratch>/jovian/venusian-vulkan`, beside links `<scratch>/venusian/topside` and `<scratch>/venusian/framework`. There, `composer config repositories.topside '{"type": "path", "url": "../../venusian/topside"}'`, the same for `framework`, and `composer update`.
-* Mac: `XDEBUG_MODE=off zhp vendor/bin/pest`.
-* `phpunit.xml` runs `tests/Engine`. `tests/Presenters` and `tests/present.php` belong to the presenters, which the engine does not use.
-* The software device refusal is tested on `VulkanDevice::choose()` with listed devices, since a Mac lists no software device.
-* A pixel assertion reads single pixels at chosen points through `at(PixelMemory $memory, int $x, int $y)`, the four bytes in memory order. No test reads a whole frame, and the package reads none.
+* `tests/Pest.php` gives every test a framework core with topside and this package registered, `vulkan` named in `gpu.default`. A machine with no Vulkan device skips the suite.
+* Every test draws on the card and none presents or opens a window. Pixels are read at chosen points: `pixel()` copies one pixel of `read()`'s memory into memory ext-posi holds and reads it there. What a test hands over is written by ext-posi and freed after the test; a test that needs it is skipped, naming it, where it is not loaded.
+* The shaders are GLSL in `tests/Shaders`, each compiled with `glslangValidator -V <file> -o <file>.spv`; the `.spv` is committed beside it. See [Driver](/architecture/driver.md).
+* Workbench, never the repo root: copy the package without `vendor/`, `.git`, lock files and the deprecated folders beside a `git archive` of topside, versioned `0.11.99`, and a link to the framework; add both as path repositories and `composer update`.
+* A change is checked by the one test file it touches: `XDEBUG_MODE=off zhp -d pcov.enabled=0 -d memory_limit=128M vendor/bin/pest tests/Unit/<File>.php`.
 * After: delete the workbench. The repo keeps no `vendor/` and no lock file.
-
-[^pest]: tests/Pest.php
