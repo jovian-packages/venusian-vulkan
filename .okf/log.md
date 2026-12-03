@@ -2,6 +2,8 @@
 
 ## 2026-12-03
 
+* Linux places: `takes()` and `target()` accept `VkXlibSurfaceCreateInfoKHR` (known by display and window) and `VkWaylandSurfaceCreateInfoKHR` (display and surface) beside `VkMetalSurfaceCreateInfoEXT`, kept weakly; the instance enables each platform surface extension whose name ext-vulkan defines, so neither platform touches the other's constant. Written and not run on Linux (ext-vulkan dcb1294). DeviceTest 11 passed on zhp on macOS. [driver](architecture/driver.md)
+
 * The package is the 'vulkan' GPU driver on topside's GPU contracts, on Angel's moves (d049a17): VulkanGpuDriver, VulkanDevice and what it makes, the recorded render pass, the copy pass and VulkanSwapTarget. The suite draws on the card with hand-written GLSL compiled to SPIR-V and reads pixels through ext-posi: DeviceTest 11, CopyTest 6 (the host image copy and the staging buffer both), DrawTest 10 passed on zhp with topside c436b06, on the M1 Pro through MoltenVK; the stencil-by-face test fails with the front face clockwise. read() of a whole 1024 × 768 texture: 0.379 ms best, 0.425 ms median. [driver](architecture/driver.md)
 
 ## 2026-11-29

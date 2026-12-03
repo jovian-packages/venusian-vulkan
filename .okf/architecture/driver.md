@@ -5,7 +5,7 @@ description: The 'vulkan' GPU driver on topside's GPU contracts - VulkanGpuDrive
 resource: src/
 tags: [vulkan, gpu]
 status: draft
-generated: { by: claude-opus/5.5, at: 2026-12-03T04:58:02Z }
+generated: { by: claude-sonnet/5.5, at: 2026-12-03T07:06:04Z }
 sources:
   - id: driver
     resource: src/VulkanGpuDriver.php
@@ -28,7 +28,7 @@ sources:
 
 | Piece | What it is |
 |---|---|
-| `VulkanGpuDriver` | registered as `vulkan` with `Gpu::extend()` from `VenusianVulkanServiceProvider`; checks ext-vulkan, `vkCopyMemoryToImage` and `vkResetDescriptorPool` when it is made; one `VulkanDevice` for the process, made before any place is lent; takes `VkMetalSurfaceCreateInfoEXT`[^driver] |
+| `VulkanGpuDriver` | registered as `vulkan` with `Gpu::extend()` from `VenusianVulkanServiceProvider`; checks ext-vulkan, `vkCopyMemoryToImage` and `vkResetDescriptorPool` when it is made; one `VulkanDevice` for the process, made before any place is lent; takes `VkMetalSurfaceCreateInfoEXT`, `VkXlibSurfaceCreateInfoKHR` and `VkWaylandSurfaceCreateInfoKHR`[^driver] |
 | `VulkanDevice` | an instance with portability enumeration and the surface extensions where the loader has them; the first physical device that is not a CPU; its first graphics queue; a command pool; host image copy and the swapchain where the device offers them[^device] |
 | `VulkanTexture`, `VulkanBuffer`, `VulkanSampler`, `VulkanShader`, `VulkanPipeline` | what the device makes, each released with Vulkan's own calls |
 | `VulkanCommands` | one command buffer; `submit()` hands it to the queue, waits for a fence, frees what its passes made and resets its descriptor pool for the next batch |
@@ -72,7 +72,7 @@ This is SDL's GPU API's layout for SPIR-V, so one file serves both drivers.
 
 # The swap target
 
-`Gpu::target($info)` makes the surface on the driver's instance (`vkCreateMetalSurfaceEXT`), refuses it by name when the device's queue family does not present there, and answers one `VulkanSwapTarget` for each layer while it lives, kept weakly. `format()` is the first RGBA8 or BGRA8 format the surface offers. `present()` refuses a texture of another device or format; makes the swapchain at the size the surface reports, answering false when it has none; acquires an image, copies what fits of the texture into it on the card from the first row's first texel, and presents it; a swapchain Vulkan reports out of date is made again for the next present. No suite presents.
+`Gpu::target($info)` takes the create-info of a surface: `VkMetalSurfaceCreateInfoEXT` on macOS, `VkXlibSurfaceCreateInfoKHR` or `VkWaylandSurfaceCreateInfoKHR` on Linux. A place is known by its native handles (the layer; the display and window; the display and surface). The driver makes the surface on its instance (`vkCreateMetalSurfaceEXT`, `vkCreateXlibSurfaceKHR`, `vkCreateWaylandSurfaceKHR`), refuses it by name when the device's queue family does not present there, and answers one `VulkanSwapTarget` for each place while it lives, kept weakly. The instance enables each platform's surface extension whose name ext-vulkan defines (`VK_EXT_metal_surface` in a macOS build, `VK_KHR_xlib_surface` and `VK_KHR_wayland_surface` in a Linux one) where the loader offers it. The Linux forms are written and not yet run. `format()` is the first RGBA8 or BGRA8 format the surface offers. `present()` refuses a texture of another device or format; makes the swapchain at the size the surface reports, answering false when it has none; acquires an image, copies what fits of the texture into it on the card from the first row's first texel, and presents it; a swapchain Vulkan reports out of date is made again for the next present. No suite presents.
 
 # Shaders
 

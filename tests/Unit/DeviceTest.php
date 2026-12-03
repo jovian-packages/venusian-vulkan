@@ -29,7 +29,7 @@ it('is the GPU driver registered as vulkan, with one device for the process', fu
     expect(Gpu::driver('vulkan'))->toBeInstanceOf(VulkanGpuDriver::class)
         ->and(Gpu::device())->toBeInstanceOf(VulkanDevice::class)
         ->and((new VulkanGpuDriver())->device())->toBe(Gpu::device())
-        ->and(Gpu::driver()->takes())->toBe([VkMetalSurfaceCreateInfoEXT::class]);
+        ->and(Gpu::driver()->takes())->toBe([VkMetalSurfaceCreateInfoEXT::class, VkXlibSurfaceCreateInfoKHR::class, VkWaylandSurfaceCreateInfoKHR::class]);
 });
 
 it('takes SPIR-V, named spirv, and answers compute as its queue family reports it', function (): void {
@@ -140,7 +140,9 @@ it('refuses in a pass what another device made', function (): void {
 
 it('presents only into a place lent as a surface create-info', function (): void {
     expect(fn () => Gpu::target(new stdClass()))
-        ->toThrow(GpuException::class, 'The vulkan driver presents into a place lent as VkMetalSurfaceCreateInfoEXT, not a stdClass.');
+        ->toThrow(GpuException::class, 'The vulkan driver presents into a place lent as VkMetalSurfaceCreateInfoEXT, VkXlibSurfaceCreateInfoKHR, VkWaylandSurfaceCreateInfoKHR, not a stdClass.')
+        ->and(fn () => Gpu::target(new VkSwapchainCreateInfoKHR()))
+        ->toThrow(GpuException::class, 'The vulkan driver presents into a place lent as VkMetalSurfaceCreateInfoEXT, VkXlibSurfaceCreateInfoKHR, VkWaylandSurfaceCreateInfoKHR, not a VkSwapchainCreateInfoKHR.');
 });
 
 it('refuses to make a multisampled texture to sample', function (): void {

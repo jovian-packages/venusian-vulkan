@@ -135,7 +135,8 @@ class VulkanDevice implements Device
     }
 
     /**
-     * The device: an instance with portability enumeration and the surface extensions where the loader has them, the
+     * The device: an instance with portability enumeration, the surface extension and those of the platforms ext-vulkan is built for
+     * (Metal on macOS; Xlib and Wayland on Linux) where the loader has them, the
      * first physical device that is not a CPU (else the first), its first graphics queue family, and host image copy
      * and the swapchain where it offers them.
      */
@@ -144,7 +145,12 @@ class VulkanDevice implements Device
         vkEnumerateInstanceExtensionProperties(null, $count, null);
         vkEnumerateInstanceExtensionProperties(null, $count, $available);
         $offered = array_map(fn (\VkExtensionProperties $e): string => $e->extensionName, $available ?? []);
-        $wanted = [VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME, VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME];
+        $wanted = [VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME, VK_KHR_SURFACE_EXTENSION_NAME];
+        foreach (['VK_EXT_METAL_SURFACE_EXTENSION_NAME', 'VK_KHR_XLIB_SURFACE_EXTENSION_NAME', 'VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME'] as $name) {
+            if (defined($name)) {
+                $wanted[] = constant($name);
+            }
+        }
         $app = new \VkApplicationInfo();
         $app->apiVersion = VK_API_VERSION_1_4;
         $info = new \VkInstanceCreateInfo();

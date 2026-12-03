@@ -48,7 +48,7 @@ A shader is handed over as SPIR-V, named `spirv`, with its entry point, bound as
 | fragment uniform-block slot n | set 3, binding n |
 | vertex buffer n | binding n of the vertex input |
 
-`Gpu::target($info)` answers the target for a place lent as the create-info of a surface, on macOS a `VkMetalSurfaceCreateInfoEXT`; the driver makes the surface on its own instance and knows the place by its layer. Its images have the size the surface reports, and `present()` copies what fits.
+`Gpu::target($info)` answers the target for a place lent as the create-info of a surface: on macOS a `VkMetalSurfaceCreateInfoEXT`, known by its layer; on Linux a `VkXlibSurfaceCreateInfoKHR`, known by its display and window, or a `VkWaylandSurfaceCreateInfoKHR`, known by its display and surface. The Linux forms exist in ext-vulkan's Linux build. The driver makes the surface on its own instance. Its images have the size the surface reports, and `present()` copies what fits.
 
 ## Earlier code
 
